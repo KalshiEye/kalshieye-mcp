@@ -4,9 +4,17 @@
 
 An [MCP](https://modelcontextprotocol.io) server that lets AI assistants such as Claude and Cursor search the [Kalshi Eye](https://kalshieye.com/?utm_source=github&utm_medium=readme&utm_campaign=kalshieye-mcp) archive of prediction market data. It can find Kalshi, Polymarket and Limitless markets, show how a market's price moved, check what was recorded, and list the order book files you can download.
 
-It needs a Kalshi Eye API key: create one at [API keys](https://kalshieye.com/app/api/?utm_source=github&utm_medium=readme&utm_campaign=kalshieye-mcp) (a free account works) and set it as `KALSHIEYE_API_KEY`.
+## Hosted server: no install, no key
 
-## Install
+Kalshi Eye also runs this server at `https://kalshieye.com/mcp`. Add that URL as a custom connector in Claude or ChatGPT, or as a Streamable HTTP server in Claude Code, Codex, Cursor or VS Code, then log in to Kalshi Eye and press Allow. It has the same tools. Steps for each app are in the [MCP server docs](https://kalshieye.com/docs/mcp/?utm_source=github&utm_medium=readme&utm_campaign=kalshieye-mcp).
+
+```bash
+claude mcp add --transport http -s user kalshieye https://kalshieye.com/mcp
+```
+
+## Run it locally
+
+The local server needs a Kalshi Eye API key: create one at [API keys](https://kalshieye.com/app/api/?utm_source=github&utm_medium=readme&utm_campaign=kalshieye-mcp) (a free account works) and set it as `KALSHIEYE_API_KEY`.
 
 Claude Code:
 
