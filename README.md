@@ -1,5 +1,7 @@
 # Kalshi Eye MCP server
 
+[![KalshiEye/kalshieye-mcp MCP server](https://glama.ai/mcp/servers/KalshiEye/kalshieye-mcp/badges/score.svg)](https://glama.ai/mcp/servers/KalshiEye/kalshieye-mcp)
+
 <!-- mcp-name: io.github.KalshiEye/kalshieye-mcp -->
 
 An [MCP](https://modelcontextprotocol.io) server that lets AI assistants such as Claude and Cursor search the [Kalshi Eye](https://kalshieye.com/?utm_source=github&utm_medium=readme&utm_campaign=kalshieye-mcp) archive of prediction market data. It can find Kalshi, Polymarket and Limitless markets, show how a market's price moved, check what was recorded, and list the order book files you can download.
@@ -62,6 +64,10 @@ Things to ask:
 - "What were the last few hours of the Bills vs Rams market on October 12 like?"
 - "How much of the Fed decision series is in the order book files?"
 - "Is the recorder running, and how complete was last week?"
+
+## Try it on Glama
+
+The server's [Glama listing](https://glama.ai/mcp/servers/KalshiEye/kalshieye-mcp) lets you browse its tools and check its quality score, and test it online with the [MCP Inspector](https://glama.ai/mcp/inspector) before installing anything.
 
 ## Notes
 
