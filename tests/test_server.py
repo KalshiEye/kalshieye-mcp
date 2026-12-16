@@ -80,7 +80,7 @@ async def test_search_filters_by_every_venue(api):
     routes["/search"] = {"series": [], "events": [], "markets": []}
     async with Client(server.server) as client:
         tool = next(t for t in (await client.list_tools()).tools if t.name == "search")
-        offered = {v for s in tool.inputSchema["properties"]["venue"]["anyOf"] for v in s.get("enum", [])}
+        offered = {v for s in tool.input_schema["properties"]["venue"]["anyOf"] for v in s.get("enum", [])}
         for venue in sorted(VENUES):
             res = await client.call_tool("search", {"query": "BTC", "venue": venue})
             assert not res.is_error, venue
