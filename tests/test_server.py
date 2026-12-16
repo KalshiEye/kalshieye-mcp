@@ -323,7 +323,7 @@ async def test_my_plan_keeps_the_plan_and_leaves_out_the_cart(api):
                    "downloads": {"month": "2026-12", "bytes": 5}}
 
 
-async def test_csv_link_and_event_bundle_say_when_they_are_still_building(api):
+async def test_csv_link_building_and_event_bundle_ready(api):
     routes, seen = api
     key = "flat/v1/trades/date=2026-10-25/series=KXBTC15M/trades-KXBTC15M-2026-10-25.parquet"
     routes["/files/csv"] = {"status": "building", "key": key}
@@ -341,26 +341,138 @@ async def test_csv_link_and_event_bundle_say_when_they_are_still_building(api):
     assert bad.is_error and len(seen) == 2
 
 
-async def test_market_replay_pages(api):
-    routes, seen = api
-    routes["/markets/KXBTC15M-26OCT251200-00/replay"] = {"status": "ready", "frames": [], "next_offset": 300}
-    async with Client(server.server) as client:
-        out = _result(await client.call_tool("market_replay", {"ticker": "KXBTC15M-26OCT251200-00",
-                                                               "date": "2026-10-25", "limit": 99999}))
-    assert out["next_offset"] == 300
-    assert seen[0].url.params["date"] == "2026-10-25" and seen[0].url.params["limit"] == "3600"
-    assert seen[0].url.params["offset"] == "0"
+def _refuse(monkeypatch, status: int, detail):
+    """Every API call answers ``status`` with ``detail``."""
+    monkeypatch.setattr(server, "TRANSPORT", httpx.MockTransport(lambda request: httpx.Response(status, json={"detail": detail})))
 
 
-async def test_coverage_days_event_and_series_results(api):
-    routes, seen = api
-    routes["/coverage/days"] = {"days": []}
-    routes["/events/pm:btc-updown-1d-1797354000"] = {"event": {"id": "pm:btc-updown-1d-1797354000"}, "markets": []}
-    routes["/series/KXBTC15M/results"] = {"events": [], "next_cursor": None}
+QUOTA = {
+    "code": "download_quota",
+    "message": "This download would take you past your monthly allowance (49.9 of 50 GB used). Download fewer files, or upgrade for more.",
+    "required_tier": "full_book", "required_plan": "Full book", "price_usd_month": 74.5, "list_price_usd_month": 149,
+    "upgrade_url": "https://kalshieye.com/app/checkout/?plan=full_book", "pricing_url": "https://kalshieye.com/pricing/",
+    "hint": "Full book unlocks this ($74.50/mo founding price, $149 list): https://kalshieye.com/app/checkout/?plan=full_book.",
+}
+
+
+@pytest.mark.parametrize("tool,args", [
+    ("csv_link", {"key": "flat/v1/trades/date=2026-10-25/series=KXBTC15M/trades-KXBTC15M-2026-10-25.parquet"}),
+    ("event_bundle", {"event_id": "KXBTC15M-26OCT251200"}),
+])
+async def test_an_allowance_refusal_is_one_sentence_with_no_price(api, monkeypatch, tool, args):
+    _refuse(monkeypatch, 402, QUOTA)
     async with Client(server.server) as client:
-        await client.call_tool("coverage_days", {"days": 0})
-        await client.call_tool("get_event", {"event_id": "pm:btc-updown-1d-1797354000", "limit": 1000})
-        await client.call_tool("series_results", {"series_id": "KXBTC15M", "limit": 99, "cursor": "abc"})
+        res = await client.call_tool(tool, args)
+    text = res.content[0].text
+    assert res.is_error and "This month's download allowance on your plan is used up." in text
+    assert "https://kalshieye.com/pricing/" in text
+    assert "$" not in text and "74.5" not in text and "checkout" not in text
+
+
+async def test_a_plan_refusal_names_the_plan_and_no_price(api, monkeypatch):
+    _refuse(monkeypatch, 402, {**QUOTA, "code": "plan_required", "required_plan": "Research"})
+    async with Client(server.server) as client:
+        res = await client.call_tool("market_replay", {"ticker": "KXBTC15M-26OCT251200-00"})
+    assert res.is_error and "That needs the Research plan" in res.content[0].text and "$" not in res.content[0].text
+
+
+async def test_a_csv_over_2_gb_is_refused_with_the_reason(api, monkeypatch):
+    _refuse(monkeypatch, 413, "That file is too large to convert here. Download the Parquet file, or pass --csv to the download script.")
+    async with Client(server.server) as client:
+        res = await client.call_tool("csv_link", {"key": "flat/v1/book_l2/date=2026-10-25/series=KXBTC15M/book_l2-KXBTC15M-2026-10-25.parquet"})
+    assert res.is_error and "413: That file is too large to convert here." in res.content[0].text
+
+
+async def test_a_rate_limit_says_when_it_resets_and_does_not_upsell(api, monkeypatch):
+    _refuse(monkeypatch, 429, "Daily request limit reached (100/day on Explorer). It resets at 00:00 UTC. "
+                              "Research allows 10,000/day: https://kalshieye.com/pricing/")
+    async with Client(server.server) as client:
+        res = await client.call_tool("search", {"query": "fed"})
+    text = res.content[0].text
+    assert res.is_error and text.endswith("429: Daily request limit reached (100/day on Explorer). It resets at 00:00 UTC.")
+    assert "allows" not in text and "pricing" not in text
+
+
+async def test_an_error_body_that_is_not_a_dict_is_passed_as_text(api, monkeypatch):
+    monkeypatch.setattr(server, "TRANSPORT", httpx.MockTransport(lambda request: httpx.Response(500, json=["boom"])))
+    async with Client(server.server) as client:
+        res = await client.call_tool("search", {"query": "fed"})
+    assert res.is_error and "500: " in res.content[0].text
+
+
+async def test_market_replay_pages_small_and_gives_utc_times(api):
+    routes, seen = api
+    routes["/markets/KXBTC15M-26OCT251200-00/replay"] = {
+        "ticker": "KXBTC15M-26OCT251200-00", "date": "2026-10-25", "status": "ready", "days": ["2026-10-25"],
+        "market": {"ticker": "KXBTC15M-26OCT251200-00", "close_ts": 1792929600.0, "rules_primary": "long text"},
+        "frames_total": 900, "trades_total": 2, "offset": 0, "limit": 50, "next_offset": 50, "complete": False,
+        "from_ms": 1792886400000, "to_ms": 1792929000000, "seconds": 900, "step_s": 1,
+        "frames": [{"t": 1792928700000, "b": [[0.41, 120.0]], "a": [[0.43, 80.0]]}],
+        "trades": [{"t": 1792928700123, "p": 0.42, "s": 5.0, "side": "yes"}],
+    }
+    async with Client(server.server) as client:
+        out = _result(await client.call_tool("market_replay", {"ticker": "KXBTC15M-26OCT251200-00", "date": "2026-10-25"}))
+        await client.call_tool("market_replay", {"ticker": "KXBTC15M-26OCT251200-00", "limit": 99999})
+    assert seen[0].url.params["limit"] == "50" and seen[1].url.params["limit"] == "200"
+    assert out["market"] == {"ticker": "KXBTC15M-26OCT251200-00", "close_utc": "2026-10-25T12:00:00Z"}
+    assert out["frames"] == [{"time_utc": "2026-10-25T11:45:00.000Z", "bids": [[0.41, 120.0]], "asks": [[0.43, 80.0]]}]
+    assert out["trades"] == [{"time_utc": "2026-10-25T11:45:00.123Z", "yes_price": 0.42, "size": 5.0, "taker_side": "yes"}]
+    assert out["window_start_utc"] == "2026-10-25T00:00:00.000Z" and out["next_offset"] == 50
+    assert "seconds" not in out and "step_s" not in out
+
+
+async def test_market_replay_says_when_it_is_still_building(api):
+    routes, _ = api
+    routes["/markets/KXBTC15M-26OCT251200-00/replay"] = {"ticker": "KXBTC15M-26OCT251200-00", "date": "2026-10-25",
+                                                          "status": "building", "days": ["2026-10-25"], "market": None}
+    async with Client(server.server) as client:
+        out = _result(await client.call_tool("market_replay", {"ticker": "KXBTC15M-26OCT251200-00"}))
+    assert out == {"ticker": "KXBTC15M-26OCT251200-00", "date": "2026-10-25", "status": "building", "days": ["2026-10-25"]}
+
+
+async def test_coverage_days_keeps_each_venue_short(api):
+    routes, seen = api
+    routes["/coverage/days"] = {
+        "today": "2026-12-16", "published_through": "2026-12-14", "publishing": ["2026-12-15"], "now": {"recording": "ok"},
+        "venues": [], "rules": {}, "start_date": None, "end_date": None,
+        "days": [{"date": "2026-12-14", "published": True, "today": False, "hours_elapsed": 24, "files": 9, "bytes": 99,
+                  "venues": {"kraken": {"status": "complete", "pct": 99.96, "lost_s": 30, "hours": [100.0] * 24,
+                                        "windows": [], "filled": "", "from_data": [], "late_for_s": 0}}}],
+    }
+    async with Client(server.server) as client:
+        out = _result(await client.call_tool("coverage_days", {"days": 0}))
     assert seen[0].url.params["days"] == "1" and "start_date" not in seen[0].url.params
-    assert seen[1].url.path == "/api/v1/events/pm:btc-updown-1d-1797354000" and seen[1].url.params["limit"] == "400"
-    assert seen[2].url.params["limit"] == "50" and seen[2].url.params["cursor"] == "abc"
+    assert out["days"] == [{"date": "2026-12-14", "published": True, "files": 9, "bytes": 99,
+                            "venues": {"kraken": {"status": "complete", "pct": 99.96, "lost_s": 30}}}]
+    assert out["published_through"] == "2026-12-14" and out["now"] == {"recording": "ok"}
+
+
+async def test_get_event_and_series_results_trim_markets_and_give_utc_times(api):
+    routes, seen = api
+    routes["/events/pm:btc-updown-1d-1797354000"] = {
+        "event": {"id": "pm:btc-updown-1d-1797354000", "venue": "polymarket", "close_ts": 1797354000.0, "extra": 1},
+        "series": {"id": "pm:btc-up-or-down-daily", "venue": "polymarket"},
+        "markets": [{"ticker": "pm:0xabc", "status": "active", "close_ts": 1797354000.0, "rules_primary": "long"}],
+        "has_more": False, "offset": 0, "next_offset": None, "redirect_ticker": "pm:0xabc", "coverage": None,
+    }
+    routes["/series/KXBTC15M/results"] = {
+        "series": "KXBTC15M", "total": 1, "total_exact": True, "has_more": False, "next_cursor": None,
+        "events": [{"id": "KXBTC15M-26OCT251200", "markets_n": 1, "yes_n": 0, "close_ts": 1792929600.0,
+                    "head": {"ticker": "KXBTC15M-26OCT251200-00", "result": "no", "expiration_value": "80532.45",
+                             "close_ts": 1792929600.0, "rules_primary": "long"}}],
+    }
+    async with Client(server.server) as client:
+        event = _result(await client.call_tool("get_event", {"event_id": "pm:btc-updown-1d-1797354000", "limit": 1000}))
+        results = _result(await client.call_tool("series_results", {"series_id": "KXBTC15M", "limit": 99, "cursor": "abc"}))
+    assert seen[0].url.path == "/api/v1/events/pm:btc-updown-1d-1797354000" and seen[0].url.params["limit"] == "400"
+    assert event == {
+        "event": {"id": "pm:btc-updown-1d-1797354000", "venue": "polymarket", "close_utc": "2026-12-15T17:00:00Z"},
+        "series": {"id": "pm:btc-up-or-down-daily", "venue": "polymarket"},
+        "markets": [{"ticker": "pm:0xabc", "status": "active", "close_utc": "2026-12-15T17:00:00Z"}],
+        "next_offset": None,
+    }
+    assert seen[1].url.params["limit"] == "50" and seen[1].url.params["cursor"] == "abc"
+    assert results["events"] == [{"id": "KXBTC15M-26OCT251200", "markets_n": 1, "yes_n": 0, "close_utc": "2026-10-25T12:00:00Z",
+                                  "head": {"ticker": "KXBTC15M-26OCT251200-00", "result": "no", "expiration_value": "80532.45",
+                                           "close_utc": "2026-10-25T12:00:00Z"}}]
+    assert (results["total"], results["total_exact"], results["next_cursor"]) == (1, True, None)

@@ -7,6 +7,7 @@ links cover the datasets your plan includes.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -104,11 +105,37 @@ async def _request(method: str, path: str, params: dict[str, Any], body: Any, ke
         raise KalshiEyeError(f"Could not reach {BASE_URL}: {exc}") from exc
 
 
-def _detail(r: httpx.Response) -> str:
+def _detail(r: httpx.Response) -> Any:
+    """The API's ``detail`` (a string, or a dict for plan refusals), or the body's text."""
     try:
-        return str(r.json().get("detail", r.text))
+        body = r.json()
     except ValueError:
         return r.text
+    return body.get("detail", r.text) if isinstance(body, dict) else r.text
+
+
+# The plan-limit messages end with the next plan's limit and the pricing page; a connector doesn't upsell.
+_NEXT_PLAN = re.compile(r"(?<=\.)\s+[^.]*? allows [^:]*: https?://\S+\s*$")
+
+
+def _refusal(r: httpx.Response) -> str:
+    """What the assistant is told when the API refuses: the reason in a sentence, and for something the
+    plan leaves out, which plan has it and the plans page. No prices or upgrade links (as the hosted server
+    at kalshieye.com/mcp does)."""
+    detail = _detail(r)
+    if r.status_code == 402 and isinstance(detail, dict):
+        plan = detail.get("required_plan")
+        what = {
+            "download_quota": "This month's download allowance on your plan is used up.",
+            "history_limited": "Your plan doesn't reach that far back.",
+        }.get(str(detail.get("code")), f"That needs the {plan} plan; your plan doesn't include it." if plan else "Your plan doesn't include that.")
+        return f"{what} Plans: {BASE_URL}/pricing/"
+    if isinstance(detail, dict):
+        # the message, never the hint: the hint carries prices and an upgrade link
+        detail = detail.get("message") or detail.get("code") or json.dumps(detail)[:300]
+    if r.status_code == 429:
+        detail = _NEXT_PLAN.sub("", str(detail))
+    return f"{r.status_code}: {detail}"
 
 
 async def _call(method: str, path: str, *, params: dict[str, Any] | None = None, body: Any = None) -> Any:
@@ -120,7 +147,7 @@ async def _call(method: str, path: str, *, params: dict[str, Any] | None = None,
     if r.status_code == 401:
         raise KalshiEyeError(f"Kalshi Eye rejected the key in KALSHIEYE_API_KEY ({_detail(r)}). Check it at {KEYS_URL}.")
     if r.status_code >= 400:
-        raise KalshiEyeError(f"{r.status_code}: {_detail(r)}")
+        raise KalshiEyeError(_refusal(r))
     return r.json()
 
 
@@ -139,6 +166,13 @@ def _pick(row: dict[str, Any], keys: list[str]) -> dict[str, Any]:
             continue
         out[k.removesuffix("_ts") + "_utc" if k.endswith("_ts") else k] = _iso(v) if k.endswith("_ts") else v
     return out
+
+
+def _utc_ms(ms: Any) -> str | None:
+    """Epoch milliseconds to an ISO 8601 UTC string with milliseconds."""
+    if ms is None:
+        return None
+    return datetime.fromtimestamp(float(ms) / 1000, tz=timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def _clamp(value: int, low: int, high: int) -> int:
@@ -512,21 +546,44 @@ async def event_bundle(event_id: str, start_date: str | None = None) -> dict[str
     and a metadata.json. A zip holds up to 31 of the event's published days from start_date (its first
     day by default); days_total counts them all and next_start_date starts the next zip, null on the last.
     The first call starts the build and answers status "building": call again until status is "ready",
-    which carries a signed link. A ready zip counts toward the monthly download allowance once."""
+    which carries a signed link. A ready zip's own size counts toward the monthly download allowance once,
+    even when the same Parquet files were already downloaded this month, and every call, each poll
+    included, is a metered API request."""
     seg = _segment(event_id, "event id")
     return await _call("POST", f"/events/{seg}/bundle", params={"start_date": start_date})
 
 
 @server.tool(annotations=READ)
-async def market_replay(ticker: str, date: str | None = None, offset: int = 0, limit: int = 300) -> dict[str, Any]:
+async def market_replay(ticker: str, date: str | None = None, offset: int = 0, limit: int = 50) -> dict[str, Any]:
     """One Kalshi market-day of the order book, a page at a time: every second the book changed (top 10
-    levels a side, from book_snap_1s) and every trade in those seconds. date is the UTC day (YYYY-MM-DD),
-    the market's last published day by default. limit is 1 to 3,600 frames a page; frames_total and
-    trades_total count the day, and next_offset is the next page, null on the last. While the market's
-    rows are cut from the day files it answers status "building": call again. Needs the Research plan."""
+    levels a side as [price, size], from book_snap_1s) and every trade in those seconds. date is the UTC
+    day (YYYY-MM-DD), the market's last published day by default. limit is 1 to 200 frames a page, 50 by
+    default (a frame is about 100 tokens); frames_total and trades_total count the day, and next_offset is
+    the next page, null on the last. For a whole day, download book_snap_1s and trades with list_files
+    instead. While the market's rows are cut from the day files it answers status "building": call again.
+    Needs the Research plan."""
     seg = _segment(ticker, "market ticker")
-    params = {"date": date, "offset": _clamp(offset, 0, 10_000_000), "limit": _clamp(limit, 1, 3600)}
-    return await _call("GET", f"/markets/{seg}/replay", params=params)
+    params = {"date": date, "offset": _clamp(offset, 0, 10_000_000), "limit": _clamp(limit, 1, 200)}
+    d = await _call("GET", f"/markets/{seg}/replay", params=params)
+    out: dict[str, Any] = {k: d.get(k) for k in ("ticker", "date", "status", "days") if d.get(k) is not None}
+    if d.get("market"):
+        out["market"] = _pick(d["market"], MARKET_KEYS)
+    if d.get("status") != "ready":
+        if d.get("error"):
+            out["error"] = d["error"]
+        return out
+    out.update(
+        frames_total=d.get("frames_total"),
+        trades_total=d.get("trades_total"),
+        offset=d.get("offset"),
+        next_offset=d.get("next_offset"),
+        window_start_utc=_utc_ms(d.get("from_ms")),
+        window_end_utc=_utc_ms(d.get("to_ms")),
+        frames=[{"time_utc": _utc_ms(f.get("t")), "bids": f.get("b"), "asks": f.get("a")} for f in d.get("frames") or []],
+        trades=[{"time_utc": _utc_ms(t.get("t")), "yes_price": t.get("p"), "size": t.get("s"), "taker_side": t.get("side")}
+                for t in d.get("trades") or []],
+    )
+    return out
 
 
 @server.tool(annotations=READ)
@@ -536,7 +593,21 @@ async def coverage_days(start_date: str | None = None, end_date: str | None = No
     the windows that lost time. Newest day first: the days before end_date (default today), or
     start_date to end_date (YYYY-MM-DD, at most 400 days)."""
     params = {"start_date": start_date, "end_date": end_date, "days": _clamp(days, 1, 400)}
-    return await _call("GET", "/coverage/days", params=params)
+    d = await _call("GET", "/coverage/days", params=params)
+    keep = ("status", "pct", "trades_pct", "lost_s", "windows", "reason", "note", "filled")
+    days_out = []
+    for day in d.get("days") or []:
+        row = {k: day.get(k) for k in ("date", "published", "files", "bytes") if day.get(k) is not None}
+        row["venues"] = {vid: {k: v[k] for k in keep if v.get(k) not in (None, "", [])}
+                         for vid, v in (day.get("venues") or {}).items() if isinstance(v, dict)}
+        days_out.append(row)
+    return {
+        "published_through": d.get("published_through"),
+        "publishing": d.get("publishing"),
+        "now": d.get("now"),
+        "days": days_out,
+        "coverage_page": f"{BASE_URL}/app/coverage/",
+    }
 
 
 @server.tool(annotations=READ)
@@ -545,7 +616,13 @@ async def get_event(event_id: str, limit: int = 50, offset: int = 0) -> dict[str
     strike order. limit is 1 to 400 markets a page; markets_n counts them all and next_offset is the next
     page, null on the last."""
     seg = _segment(event_id, "event id")
-    return await _call("GET", f"/events/{seg}", params={"limit": _clamp(limit, 1, 400), "offset": _clamp(offset, 0, 100_000)})
+    d = await _call("GET", f"/events/{seg}", params={"limit": _clamp(limit, 1, 400), "offset": _clamp(offset, 0, 100_000)})
+    return {
+        "event": _pick(d.get("event") or {}, EVENT_KEYS + ["sub_title", "live_n", "closed_n", "settled_n"]),
+        "series": _pick(d.get("series") or {}, SERIES_KEYS) or None,
+        "markets": [_pick(m, MARKET_KEYS + ["settlement_ts", "expiration_value"]) for m in d.get("markets") or []],
+        "next_offset": d.get("next_offset"),
+    }
 
 
 @server.tool(annotations=READ)
@@ -554,7 +631,20 @@ async def series_results(series_id: str, limit: int = 10, cursor: str | None = N
     the market that shows the event's final value. limit is 1 to 50 events a page; pass next_cursor back
     as cursor until it is null. total is exact up to 10,000, then total_exact is false (say "10,000+")."""
     seg = _segment(series_id, "series id")
-    return await _call("GET", f"/series/{seg}/results", params={"limit": _clamp(limit, 1, 50), "cursor": cursor})
+    d = await _call("GET", f"/series/{seg}/results", params={"limit": _clamp(limit, 1, 50), "cursor": cursor})
+    return {
+        "series": d.get("series"),
+        "total": d.get("total"),
+        "total_exact": d.get("total_exact"),
+        "next_cursor": d.get("next_cursor"),
+        "events": [
+            {
+                **_pick(e, ["id", "markets_n", "yes_n", "close_ts"]),
+                "head": _pick(e.get("head") or {}, MARKET_KEYS + ["settlement_ts", "expiration_value"]),
+            }
+            for e in d.get("events") or []
+        ],
+    }
 
 
 def main() -> None:
