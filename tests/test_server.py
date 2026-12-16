@@ -383,7 +383,22 @@ async def test_an_allowance_refusal_without_a_message_still_says_why(api, monkey
     _refuse(monkeypatch, 402, {"code": "download_quota"})
     async with Client(server.server) as client:
         res = await client.call_tool("event_bundle", {"event_id": "KXBTC15M-26OCT251200"})
-    assert res.is_error and "This month's download allowance on your plan is used up." in res.content[0].text
+    assert res.is_error and "This download would take you past your plan's monthly download allowance." in res.content[0].text
+
+
+async def test_the_trial_cap_refusal_has_no_plans_link_without_a_plan(api, monkeypatch):
+    _refuse(monkeypatch, 402, {"code": "download_quota", "message": "Your free trial includes up to 5 GB of downloads."})
+    async with Client(server.server) as client:
+        res = await client.call_tool("event_bundle", {"event_id": "KXBTC15M-26OCT251200"})
+    assert res.is_error and "Your free trial includes up to 5 GB of downloads." in res.content[0].text
+    assert "pricing" not in res.content[0].text
+
+
+async def test_a_validation_error_reads_as_one_line_per_field(api, monkeypatch):
+    _refuse(monkeypatch, 422, [{"loc": ["body", "datasets"], "msg": "Field required"}, {"loc": ["query"], "msg": "bad"}])
+    async with Client(server.server) as client:
+        res = await client.call_tool("estimate", {"datasets": ["trades"], "start_date": "x", "end_date": "y"})
+    assert res.is_error and "422: datasets: Field required; request: bad" in res.content[0].text
 
 
 async def test_a_plan_refusal_names_the_plan_and_no_price(api, monkeypatch):

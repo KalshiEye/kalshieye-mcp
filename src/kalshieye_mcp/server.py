@@ -35,13 +35,16 @@ CF Benchmarks and Chainlink price series); get_series and get_market for details
 a market was recorded; market_price_history for its recorded YES bid/ask path; recording_status
 for what is recording now, by venue; list_datasets for file schemas and plans; dataset_series for
 which series a dataset covers (coins, for the Coinbase, Kraken, CF Benchmarks and Chainlink
-datasets); list_files for a dataset's daily files, then download_links for their keys. estimate
-sizes a selection first and my_plan says what the plan includes and how much of the monthly download
-allowance is left. csv_link gives a CSV copy of one file, event_bundle one zip of a Kalshi event,
-market_replay a Kalshi market-day of the book second by second, coverage_days what was recorded on
-each day by venue, get_event one event's markets and series_results a Kalshi series' settled events.
-Prediction market prices are dollars between 0 and 1 (the market's probability). Times are UTC.
-A YES ask on Kalshi is 1 minus the best NO bid.
+datasets; pm: and lm: series for the Polymarket and Limitless ones); list_files for a dataset's
+daily files, then download_links for their keys. estimate sizes a selection first and my_plan says
+what the plan includes and how much of the monthly download allowance is left. csv_link gives a
+CSV copy of one file, event_bundle one zip of a Kalshi event, market_replay a Kalshi market-day of
+the book second by second, coverage_days what was recorded on each day by venue, get_event one
+event's markets and series_results a Kalshi series' settled events. search shows the 10 best
+events and markets; list_events and list_markets (with q) list every match. To get every row of a
+paged list, follow next_cursor or next_offset until it is null. When a count says it is not
+exact, report it as "10,000+". Prediction market prices are dollars between 0 and 1 (the
+market's probability). Times are UTC. A YES ask on Kalshi is 1 minus the best NO bid.
 """
 
 READ = ToolAnnotations(readOnlyHint=True, openWorldHint=True)
@@ -106,7 +109,8 @@ async def _request(method: str, path: str, params: dict[str, Any], body: Any, ke
 
 
 def _detail(r: httpx.Response) -> Any:
-    """The API's ``detail`` (a string, or a dict for plan refusals), or the body's text."""
+    """The API's ``detail`` (a string, or a dict for plan refusals), or the body's text: a body that is not a JSON
+    object (a list, a proxy's page) is passed as text, never read as one."""
     try:
         body = r.json()
     except ValueError:
@@ -114,28 +118,36 @@ def _detail(r: httpx.Response) -> Any:
     return body.get("detail", r.text) if isinstance(body, dict) else r.text
 
 
-# The plan-limit messages end with the next plan's limit and the pricing page; a connector doesn't upsell.
+# The rate-limit messages end with the next plan's limit and the pricing page; a connector doesn't upsell.
 _NEXT_PLAN = re.compile(r"(?<=\.)\s+[^.]*? allows [^:]*: https?://\S+\s*$")
 
 
 def _refusal(r: httpx.Response) -> str:
     """What the assistant is told when the API refuses: the reason in a sentence, and for something the
-    plan leaves out, which plan has it and the plans page. No prices or upgrade links (as the hosted server
-    at kalshieye.com/mcp does)."""
+    plan leaves out, which plan has it and the plans page. No prices or upgrade links (both directories
+    forbid upselling inside a connector): a refusal's message, never its hint (which carries the price and
+    the checkout link), and a rate limit keeps when it resets but not the next plan's limit."""
     detail = _detail(r)
     if r.status_code == 402 and isinstance(detail, dict):
         plan = detail.get("required_plan")
-        if detail.get("code") == "download_quota" and detail.get("message"):
-            # the API's own words: the allowance used and its cap (or the trial's cap), no price
-            return f"{str(detail['message']).replace(', or upgrade for more', '')} Plans: {BASE_URL}/pricing/"
-        what = {
-            "download_quota": "This month's download allowance on your plan is used up.",
-            "history_limited": "Your plan doesn't reach that far back.",
-        }.get(str(detail.get("code")), f"That needs the {plan} plan; your plan doesn't include it." if plan else "Your plan doesn't include that.")
-        return f"{what} Plans: {BASE_URL}/pricing/"
-    if isinstance(detail, dict):
-        # the message, never the hint: the hint carries prices and an upgrade link
-        detail = detail.get("message") or detail.get("code") or json.dumps(detail)[:300]
+        code = str(detail.get("code"))
+        if code == "download_quota":
+            # The API's own sentence: past the monthly allowance (used and cap) or the trial's cap. No price.
+            what = (str(detail.get("message") or "").replace(", or upgrade for more", "")
+                    or "This download would take you past your plan's monthly download allowance.")
+        elif code == "history_limited":
+            what = "Your plan doesn't reach that far back."
+        else:
+            what = f"That needs the {plan} plan; your plan doesn't include it." if plan else "Your plan doesn't include that."
+        return f"{what} Plans: {BASE_URL}/pricing/" if plan or code != "download_quota" else what
+    if isinstance(detail, (dict, list)):
+        if isinstance(detail, dict):
+            detail = detail.get("message") or detail.get("code") or json.dumps(detail)[:300]
+        else:  # FastAPI's 422: one line per field that failed, readable
+            detail = "; ".join(
+                f"{'.'.join(str(p) for p in (e.get('loc') or [])[1:]) or 'request'}: {e.get('msg')}" if isinstance(e, dict) else str(e)
+                for e in detail
+            )[:500]
     if r.status_code == 429:
         detail = _NEXT_PLAN.sub("", str(detail))
     return f"{r.status_code}: {detail}"
@@ -422,11 +434,14 @@ async def list_datasets() -> dict[str, Any]:
 async def dataset_series(dataset_id: str, query: str | None = None, limit: int = 20, offset: int = 0) -> dict[str, Any]:
     """Which series have files in one dataset (for example book_l2 or trades), with days, rows and size.
     For spot, chainlink, cf_index and the Coinbase and Kraken datasets the series are coins (BTC, ETH...).
-    Polymarket and Limitless files are one per market, so for those use get_series with a pm: or lm: id
-    for its days and datasets, or list_files with that id; this list may refuse them as too broad.
+    Polymarket and Limitless files are one per market (one per outcome token for polymarket_fills), so
+    polymarket_l2, polymarket_trades, polymarket_fills, limitless_l2 and limitless_trades list pm: and lm:
+    series instead: each with its files, rows and bytes in the dataset, and as days, first_date and
+    last_date the days the series was recorded (as get_series gives them). query matches part of the
+    series id (btc-up-or-down). Pass a series to get_series or list_files for its days and files.
 
-    limit is 1 to 500 series a page and total counts them all. When next_offset is set, call again with
-    it as offset for the next page.
+    limit is 1 to 500 series a page and total counts them all. next_offset is the offset of the next
+    page, null on the last page.
     """
     seg = _segment(dataset_id, "dataset id")
     offset = _clamp(offset, 0, 100_000)
@@ -475,8 +490,9 @@ async def list_files(
 ) -> dict[str, Any]:
     """Daily Parquet files for a dataset and date range (YYYY-MM-DD, UTC), with each file's key, size and
     rows. series narrows it: a Kalshi series (KXBTC15M, wildcards like KXBTC* allowed), a Polymarket or
-    Limitless series id from search (pm:..., lm:..., whose files are one per market), or a coin (BTC) for
-    spot, chainlink, cf_index and the Coinbase and Kraken datasets. tickers picks the files holding those
+    Limitless series id from search (pm:..., lm:..., whose files are one per market, or per outcome token
+    for polymarket_fills), or a coin (BTC) for spot, chainlink, cf_index and the Coinbase and Kraken
+    datasets. tickers picks the files holding those
     markets, and category the Kalshi series in an archive category. Daily tables (markets, settlements,
     series, incidents, polymarket_markets, polymarket_resolved, limitless_markets) have one file a day and
     take none of these. When next_cursor is set, call again with it for the next page."""
@@ -592,8 +608,8 @@ async def market_replay(ticker: str, date: str | None = None, offset: int = 0, l
 @server.tool(annotations=READ)
 async def coverage_days(start_date: str | None = None, end_date: str | None = None, days: int = 7) -> dict[str, Any]:
     """For each published UTC day and venue (Kalshi, Polymarket, Limitless, Chainlink, Coinbase, Kraken,
-    CF Benchmarks): complete, partial, not measured or not recorded, the share recorded, and the windows
-    that lost time. Newest day first: the days before end_date (default today), or
+    CF Benchmarks): complete, partial, not measured or not recorded, the share recorded, the seconds lost
+    and the windows that lost them. Newest day first: the days before end_date (default today), or
     start_date to end_date (YYYY-MM-DD, at most 400 days)."""
     params = {"start_date": start_date, "end_date": end_date, "days": _clamp(days, 1, 400)}
     d = await _call("GET", "/coverage/days", params=params)

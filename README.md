@@ -53,7 +53,7 @@ Without a key, or with a placeholder, every tool answers with how to get one. Li
 | `get_market` | One market's terms, status, result, and how much of it was recorded |
 | `market_price_history` | The recorded YES bid/ask path, up to about 240 points over the market's busiest stretch; `path_source` is `life`, `busiest` or `window` |
 | `list_datasets` | Every dataset: what it holds, columns, plan, days available |
-| `dataset_series` | Which series (or coins, for the crypto datasets) have files in a dataset, with days, rows and size, up to 500 a page with `total` and `next_offset` |
+| `dataset_series` | Which series have files in a dataset, with days, rows and size: coins for the crypto datasets, `pm:`/`lm:` series for Polymarket and Limitless. Up to 500 a page with `total` and `next_offset` |
 | `recording_status` | Whether recording is running, and the recorded share of recent days by venue |
 | `list_files` | Daily Parquet files for a dataset and date range, narrowed by series, coin, market tickers or category, page by page |
 | `download_links` | Signed download URLs for up to 100 of those files (counts toward the monthly allowance) |
