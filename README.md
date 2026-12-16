@@ -62,7 +62,7 @@ Without a key, or with a placeholder, every tool answers with how to get one. Li
 | `csv_link` | A gzipped CSV copy of one file, optionally cut to some markets (counts toward the allowance) |
 | `event_bundle` | One zip of a Kalshi event: every market's files on your plan, the settlement and metadata (the zip counts toward the allowance even if you downloaded its files already) |
 | `market_replay` | One Kalshi market-day of the book, every second it changed (top 10 a side) and every trade: 50 frames a page by default, at most 200. Needs Research |
-| `coverage_days` | What was recorded on each day, by venue and hour |
+| `coverage_days` | What was recorded on each day, by venue, and the windows that lost time |
 | `get_event` | One event and its markets |
 | `series_results` | A Kalshi series' settled events, newest first |
 

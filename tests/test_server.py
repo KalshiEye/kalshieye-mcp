@@ -359,14 +359,31 @@ QUOTA = {
     ("csv_link", {"key": "flat/v1/trades/date=2026-10-25/series=KXBTC15M/trades-KXBTC15M-2026-10-25.parquet"}),
     ("event_bundle", {"event_id": "KXBTC15M-26OCT251200"}),
 ])
-async def test_an_allowance_refusal_is_one_sentence_with_no_price(api, monkeypatch, tool, args):
+async def test_an_allowance_refusal_gives_the_apis_numbers_and_no_price(api, monkeypatch, tool, args):
     _refuse(monkeypatch, 402, QUOTA)
     async with Client(server.server) as client:
         res = await client.call_tool(tool, args)
     text = res.content[0].text
-    assert res.is_error and "This month's download allowance on your plan is used up." in text
+    assert res.is_error
+    assert "This download would take you past your monthly allowance (49.9 of 50 GB used). Download fewer files." in text
     assert "https://kalshieye.com/pricing/" in text
-    assert "$" not in text and "74.5" not in text and "checkout" not in text
+    assert "upgrade" not in text and "$" not in text and "74.5" not in text and "checkout" not in text
+
+
+async def test_the_trial_cap_refusal_says_so(api, monkeypatch):
+    trial = "Your free trial includes up to 5 GB of downloads. The full allowance starts when your subscription begins; start it any time from Manage billing."
+    _refuse(monkeypatch, 402, {"code": "download_quota", "message": trial, "pricing_url": "https://kalshieye.com/pricing/",
+                               "hint": "See the plans: https://kalshieye.com/pricing/."})
+    async with Client(server.server) as client:
+        res = await client.call_tool("csv_link", {"key": "flat/v1/trades/date=2026-10-25/series=KXBTC15M/trades-KXBTC15M-2026-10-25.parquet"})
+    assert res.is_error and trial in res.content[0].text
+
+
+async def test_an_allowance_refusal_without_a_message_still_says_why(api, monkeypatch):
+    _refuse(monkeypatch, 402, {"code": "download_quota"})
+    async with Client(server.server) as client:
+        res = await client.call_tool("event_bundle", {"event_id": "KXBTC15M-26OCT251200"})
+    assert res.is_error and "This month's download allowance on your plan is used up." in res.content[0].text
 
 
 async def test_a_plan_refusal_names_the_plan_and_no_price(api, monkeypatch):

@@ -125,6 +125,9 @@ def _refusal(r: httpx.Response) -> str:
     detail = _detail(r)
     if r.status_code == 402 and isinstance(detail, dict):
         plan = detail.get("required_plan")
+        if detail.get("code") == "download_quota" and detail.get("message"):
+            # the API's own words: the allowance used and its cap (or the trial's cap), no price
+            return f"{str(detail['message']).replace(', or upgrade for more', '')} Plans: {BASE_URL}/pricing/"
         what = {
             "download_quota": "This month's download allowance on your plan is used up.",
             "history_limited": "Your plan doesn't reach that far back.",
@@ -589,8 +592,8 @@ async def market_replay(ticker: str, date: str | None = None, offset: int = 0, l
 @server.tool(annotations=READ)
 async def coverage_days(start_date: str | None = None, end_date: str | None = None, days: int = 7) -> dict[str, Any]:
     """For each published UTC day and venue (Kalshi, Polymarket, Limitless, Chainlink, Coinbase, Kraken,
-    CF Benchmarks): complete, partial, not measured or not recorded, the share recorded in each hour, and
-    the windows that lost time. Newest day first: the days before end_date (default today), or
+    CF Benchmarks): complete, partial, not measured or not recorded, the share recorded, and the windows
+    that lost time. Newest day first: the days before end_date (default today), or
     start_date to end_date (YYYY-MM-DD, at most 400 days)."""
     params = {"start_date": start_date, "end_date": end_date, "days": _clamp(days, 1, 400)}
     d = await _call("GET", "/coverage/days", params=params)
