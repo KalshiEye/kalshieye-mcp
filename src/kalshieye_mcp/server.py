@@ -47,7 +47,9 @@ exact, report it as "10,000+". Prediction market prices are dollars between 0 an
 market's probability). Times are UTC. A YES ask on Kalshi is 1 minus the best NO bid.
 """
 
-READ = ToolAnnotations(readOnlyHint=True, openWorldHint=True)
+READ = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True)
+# download_links, csv_link and event_bundle write nothing but count toward the plan's monthly download allowance.
+LINKS = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True)
 # The venues search, list_markets and list_events filter by: the same values the hosted server takes.
 Venue = Literal["kalshi", "polymarket", "limitless", "chainlink", "coinbase", "kraken", "cfbenchmarks"]
 
@@ -168,7 +170,7 @@ async def _call(method: str, path: str, *, params: dict[str, Any] | None = None,
 
 def _iso(ts: Any) -> str | None:
     """Epoch seconds to an ISO 8601 UTC string."""
-    if ts is None:
+    if not ts:
         return None
     return datetime.fromtimestamp(float(ts), tz=timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
@@ -216,18 +218,18 @@ async def search(
 
     Examples: "bitcoin 15 minute", "fed rate", "NFL", "New York temperature".
     category is an archive category such as Crypto, Economics, Sports or Politics.
-    status "live" keeps markets still trading.
+    status "live" keeps markets still trading. A venue's name in the query (kalshi, polymarket,
+    limitless, chainlink) picks that venue instead of matching as a word.
 
-    series is one page: limit is 1 to 50 series, series_total counts every matching series, and when
-    has_more is true, call again with offset + limit for the next page.
+    series is one page: limit is 1 to 50 series, series_total counts every matching series, and
+    has_more is true when offset + limit has more series.
 
-    Series lead: a query naming a series finds it first. events and markets are the 10 best whose own
-    words (title, ticker, event, category, series name) hold every query word: still trading and
-    closing soonest first, then the latest closed. They are not all of them: list_events and
-    list_markets with q (and venue when given) list every match, as more_events / more_markets say.
-    events_found and markets_found count those lists exactly up to 10,000; past that the count is
-    10,000 and events_found_exact / markets_found_exact is false (say "10,000+"). All are null when
-    the query has no word to match (only dates or single letters).
+    A query naming a series finds it first. events and markets are the 10 best whose own words
+    (title, ticker, event, category, series name) hold every query word: still trading and closing
+    soonest first, then the latest closed. events_found and markets_found count every match exactly
+    up to 10,000; past that the count is 10,000 and events_found_exact / markets_found_exact is
+    false. All are null on pages after the first (offset above 0) and when no word is left to match
+    (only dates, single letters or venue names).
     """
     d = await _call(
         "GET",
@@ -258,8 +260,8 @@ async def search(
 
 @server.tool(annotations=READ)
 async def get_series(series_id: str) -> dict[str, Any]:
-    """One series (for example KXBTC15M, KXFEDDECISION, or a pm:, lm:, cb:, kr:, cf: or cl: id from search): what it is, how often it
-    runs, how many markets the catalog lists, and how many days of data files the archive has for it."""
+    """One series (for example KXBTC15M, KXFEDDECISION, or a pm:, lm:, cb:, kr:, cf: or cl: id from search): what it
+    is, how often it runs, how many markets the catalog lists, and how many days of data files the archive has for it."""
     seg = _segment(series_id, "series id")
     d = await _call("GET", f"/series/{seg}", params={"limit": 1})
     cov = await _call("GET", "/coverage/series", params={"ids": series_id})
@@ -299,9 +301,8 @@ async def list_markets(
     close. status is a market status such as active, closed or finalized.
 
     limit is 1 to 200 a page. total counts every match (null only on the plain all-markets list); with q
-    it is exact up to 10,000, and past that it is 10,000 with total_exact false (say "10,000+"). To get
-    every market: with q, pass next_cursor back as cursor until it is null; otherwise pass next_offset
-    back as offset until it is null.
+    it is exact up to 10,000, and past that it is 10,000 with total_exact false. With q, next_cursor is
+    the cursor of the next page; otherwise next_offset is its offset. Both are null on the last page.
     """
     offset = _clamp(offset, 0, 10_000_000)
     params = {"series": series, "q": q, "venue": venue, "status": status, "limit": _clamp(limit, 1, 200), "offset": offset,
@@ -329,11 +330,11 @@ async def list_events(
     cursor: str | None = None,
 ) -> dict[str, Any]:
     """Every event on every venue whose words (id, title, subtitle, series id and name, category) hold
-    each word of query, newest close first, a page at a time: what search's more_events lists.
+    each word of query, newest close first, a page at a time.
 
     status is live, closed or settled. limit is 1 to 200 a page. total is exact up to 10,000, and past
-    that it is 10,000 with total_exact false (say "10,000+"). Pass next_cursor back as cursor until it
-    is null to get every event; get_series or list_markets(series=...) open one.
+    that it is 10,000 with total_exact false. next_cursor is the cursor of the next page, null on the
+    last page.
     """
     params = {"q": query, "venue": venue, "category": category, "status": status, "limit": _clamp(limit, 1, 200),
               "cursor": cursor}
@@ -495,7 +496,7 @@ async def list_files(
     datasets. tickers picks the files holding those
     markets, and category the Kalshi series in an archive category. Daily tables (markets, settlements,
     series, incidents, polymarket_markets, polymarket_resolved, limitless_markets) have one file a day and
-    take none of these. When next_cursor is set, call again with it for the next page."""
+    take none of these. next_cursor is the cursor of the next page, null on the last page."""
     params = {
         "dataset": dataset,
         "start_date": start_date,
@@ -509,7 +510,7 @@ async def list_files(
     return await _call("GET", "/files", params=params)
 
 
-@server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True))
+@server.tool(annotations=LINKS)
 async def download_links(keys: list[str]) -> dict[str, Any]:
     """Signed download URLs for up to 100 file keys from list_files.
 
@@ -549,7 +550,7 @@ async def my_plan() -> dict[str, Any]:
     return {k: d.get(k) for k in ("tier", "entitlements", "downloads")}
 
 
-@server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True))
+@server.tool(annotations=LINKS)
 async def csv_link(key: str, tickers: list[str] | None = None) -> dict[str, Any]:
     """A gzipped CSV copy of one data file (a key from list_files), optionally cut to some market tickers.
     The first call starts the conversion and answers status "building": call again until status is
@@ -558,7 +559,7 @@ async def csv_link(key: str, tickers: list[str] | None = None) -> dict[str, Any]
     return await _call("POST", "/files/csv", body={"key": key, "tickers": tickers or []})
 
 
-@server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True))
+@server.tool(annotations=LINKS)
 async def event_bundle(event_id: str, start_date: str | None = None) -> dict[str, Any]:
     """One zip with every market of a Kalshi event (for example KXBTC15M-26OCT251200): order book,
     snapshots, top of book, trades and crypto spot as the plan allows, the markets table, the settlement
@@ -648,7 +649,7 @@ async def get_event(event_id: str, limit: int = 50, offset: int = 0) -> dict[str
 async def series_results(series_id: str, limit: int = 10, cursor: str | None = None) -> dict[str, Any]:
     """A Kalshi series' settled events, newest first: how many markets each had, how many settled YES, and
     the market that shows the event's final value. limit is 1 to 50 events a page; pass next_cursor back
-    as cursor until it is null. total is exact up to 10,000, then total_exact is false (say "10,000+")."""
+    as cursor until it is null. total is exact up to 10,000, then total_exact is false."""
     seg = _segment(series_id, "series id")
     d = await _call("GET", f"/series/{seg}/results", params={"limit": _clamp(limit, 1, 50), "cursor": cursor})
     return {
