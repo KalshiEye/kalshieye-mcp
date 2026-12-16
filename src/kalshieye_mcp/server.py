@@ -25,14 +25,18 @@ BASE_URL = os.environ.get("KALSHIEYE_BASE_URL", "https://kalshieye.com").rstrip(
 KEYS_URL = "https://kalshieye.com/app/api/"
 
 INSTRUCTIONS = """\
-Kalshi Eye records prediction market order books around the clock and publishes each UTC day
-as Parquet files: Kalshi since October 12, 2026; Polymarket, Limitless and Chainlink prices
-since October 15, 2026. Use search to find series, events and markets; get_series and
-get_market for details and how much of a market was recorded; market_price_history for its
-recorded YES bid/ask path; recording_status for what is recording now; list_datasets for file
-schemas and plans. Prices are dollars
-between 0 and 1 (the market's probability). Times are UTC. A YES ask on Kalshi is 1 minus the
-best NO bid.
+Kalshi Eye records order books and trades from Kalshi, Polymarket and Limitless, plus Coinbase
+and Kraken order books and trades, and CF Benchmarks and Chainlink prices, around the clock and
+publishes each UTC day as Parquet files: Kalshi since October 12, 2026; Polymarket, Limitless and
+Chainlink since October 15, 2026; Coinbase, Kraken and CF Benchmarks since November 11, 2026.
+Use search to find series, events and markets (a keyword also finds the Coinbase, Kraken,
+CF Benchmarks and Chainlink price series); get_series and get_market for details and how much of
+a market was recorded; market_price_history for its recorded YES bid/ask path; recording_status
+for what is recording now, by venue; list_datasets for file schemas and plans; dataset_series for
+which series a dataset covers (coins, for the Coinbase, Kraken, CF Benchmarks and Chainlink
+datasets); list_files for a dataset's daily files, then download_links for their keys.
+Prediction market prices are dollars between 0 and 1 (the market's probability). Times are UTC.
+A YES ask on Kalshi is 1 minus the best NO bid.
 """
 
 READ = ToolAnnotations(readOnlyHint=True, openWorldHint=True)

@@ -50,6 +50,11 @@ async def test_lists_every_tool():
     }
 
 
+async def test_instructions_name_every_source():
+    for name in ("Kalshi", "Polymarket", "Limitless", "Coinbase", "Kraken", "CF Benchmarks", "Chainlink"):
+        assert name in server.INSTRUCTIONS
+
+
 async def test_search_trims_fields_and_converts_times(api):
     routes, seen = api
     routes["/search"] = {
