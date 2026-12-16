@@ -72,6 +72,22 @@ async def test_search_trims_fields_and_converts_times(api):
     assert "category" not in seen[0].url.params
 
 
+VENUES = {"kalshi", "polymarket", "limitless", "chainlink", "coinbase", "kraken", "cfbenchmarks"}
+
+
+async def test_search_filters_by_every_venue(api):
+    routes, seen = api
+    routes["/search"] = {"series": [], "events": [], "markets": []}
+    async with Client(server.server) as client:
+        tool = next(t for t in (await client.list_tools()).tools if t.name == "search")
+        offered = {v for s in tool.inputSchema["properties"]["venue"]["anyOf"] for v in s.get("enum", [])}
+        for venue in sorted(VENUES):
+            res = await client.call_tool("search", {"query": "BTC", "venue": venue})
+            assert not res.is_error, venue
+    assert offered == VENUES
+    assert [r.url.params["venue"] for r in seen] == sorted(VENUES)
+
+
 async def test_search_pages_series_and_says_how_many_events_and_markets_matched(api):
     routes, seen = api
     routes["/search"] = {

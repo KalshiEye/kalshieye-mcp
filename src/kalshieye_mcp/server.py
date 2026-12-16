@@ -150,13 +150,14 @@ MARKET_KEYS = [
 @server.tool(annotations=READ)
 async def search(
     query: str,
-    venue: Literal["kalshi", "polymarket", "limitless", "chainlink"] | None = None,
+    venue: Literal["kalshi", "polymarket", "limitless", "chainlink", "coinbase", "kraken", "cfbenchmarks"] | None = None,
     category: str | None = None,
     status: Literal["live", "closed"] | None = None,
     limit: int = 10,
     offset: int = 0,
 ) -> dict[str, Any]:
-    """Search Kalshi, Polymarket and Limitless series, events and markets by keyword.
+    """Search Kalshi, Polymarket and Limitless series, events and markets, and the Coinbase, Kraken,
+    CF Benchmarks and Chainlink price series, by keyword.
 
     Examples: "bitcoin 15 minute", "fed rate", "NFL", "New York temperature".
     category is an archive category such as Crypto, Economics, Sports or Politics.
@@ -349,8 +350,9 @@ async def market_price_history(ticker: str) -> dict[str, Any]:
 
 @server.tool(annotations=READ)
 async def list_datasets() -> dict[str, Any]:
-    """Every dataset in the archive (order books, top of book, minute bars, trades, settlements, Polymarket,
-    Limitless, Chainlink...): what it holds, the plan it needs, its dates, and its columns."""
+    """Every dataset in the archive: Kalshi, Polymarket and Limitless order books, trades and markets, plus
+    Coinbase and Kraken order books and trades, and CF Benchmarks and Chainlink prices. For each: what it
+    holds, the plan it needs, its dates, and its columns."""
     d = await _call("GET", "/datasets")
     out = []
     for x in d.get("datasets", []):
