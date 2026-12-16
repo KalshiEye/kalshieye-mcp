@@ -4,11 +4,11 @@
 
 <!-- mcp-name: io.github.KalshiEye/kalshieye-mcp -->
 
-An [MCP](https://modelcontextprotocol.io) server that lets AI assistants such as Claude and Cursor search the [Kalshi Eye](https://kalshieye.com/?utm_source=github&utm_medium=readme&utm_campaign=kalshieye-mcp) archive of prediction market data. It can find Kalshi, Polymarket and Limitless markets, show how a market's price moved, check what was recorded, and list the order book files you can download.
+[Kalshi Eye](https://kalshieye.com/?utm_source=github&utm_medium=readme&utm_campaign=kalshieye-mcp)'s [MCP](https://modelcontextprotocol.io) server lets Claude, ChatGPT, Codex and Cursor search 340B+ rows of order books and trades from Kalshi, Polymarket and Limitless, plus Coinbase and Kraken books and CF Benchmarks and Chainlink prices. It finds markets, shows how a price moved, checks what was recorded, and lists the files you can download.
 
 ## Hosted server: no install, no key
 
-Kalshi Eye also runs this server at `https://kalshieye.com/mcp`. Add that URL as a custom connector in Claude or ChatGPT, or as a Streamable HTTP server in Claude Code, Codex, Cursor or VS Code, then log in to Kalshi Eye and press Allow. It has the same tools. Steps for each app are in the [MCP server docs](https://kalshieye.com/docs/mcp/?utm_source=github&utm_medium=readme&utm_campaign=kalshieye-mcp).
+Kalshi Eye also runs this server at `https://kalshieye.com/mcp`. Add that URL as a custom connector in Claude or ChatGPT, or as a Streamable HTTP server in Claude Code, Codex, Cursor or VS Code, then log in to Kalshi Eye and press Allow. It has the tools from `search` to `download_links` below; the ones after them are in this package only for now. Steps for each app are in the [MCP server docs](https://kalshieye.com/docs/mcp/?utm_source=github&utm_medium=readme&utm_campaign=kalshieye-mcp).
 
 ```bash
 claude mcp add --transport http -s user kalshieye https://kalshieye.com/mcp
@@ -53,10 +53,18 @@ Without a key, or with a placeholder, every tool answers with how to get one. Li
 | `get_market` | One market's terms, status, result, and how much of it was recorded |
 | `market_price_history` | The recorded YES bid/ask path, up to about 240 points over the market's busiest stretch; `path_source` is `life`, `busiest` or `window` |
 | `list_datasets` | Every dataset: what it holds, columns, plan, days available |
-| `dataset_series` | Which series have files in a dataset, with days, rows and size, up to 500 a page with `total` and `next_offset` |
+| `dataset_series` | Which series have files in a dataset, with days, rows and size: coins for the crypto datasets, `pm:`/`lm:` series for Polymarket and Limitless. Up to 500 a page with `total` and `next_offset` |
 | `recording_status` | Whether recording is running, and the recorded share of recent days by venue |
-| `list_files` | Daily Parquet files for a dataset, date range and series, page by page |
+| `list_files` | Daily Parquet files for a dataset and date range, narrowed by series, coin, market tickers or category, page by page |
 | `download_links` | Signed download URLs for up to 100 of those files (counts toward the monthly allowance) |
+| `estimate` | Files, rows and size of a selection, and what your plan covers of it |
+| `my_plan` | Your plan: datasets, days of history, API limits, and the download allowance used this month |
+| `csv_link` | A gzipped CSV copy of one file, optionally cut to some markets (counts toward the allowance) |
+| `event_bundle` | One zip of a Kalshi event: every market's files on your plan, the settlement and metadata (the zip counts toward the allowance even if you downloaded its files already) |
+| `market_replay` | One Kalshi market-day of the book, every second it changed (top 10 a side) and every trade: 50 frames a page by default, at most 200. Needs Research |
+| `coverage_days` | What was recorded on each day, by venue, and the windows that lost time |
+| `get_event` | One event and its markets |
+| `series_results` | A Kalshi series' settled events, newest first |
 
 Things to ask:
 
@@ -64,6 +72,8 @@ Things to ask:
 - "What were the last few hours of the Bills vs Rams market on October 12 like?"
 - "How much of the Fed decision series is in the order book files?"
 - "Is the recorder running, and how complete was last week?"
+- "Which coins have Kraken order book files, and how big is a BTC day?"
+- "How big is a month of BTC 15 min trades, and does my plan cover it?"
 
 ## Try it on Glama
 
@@ -71,9 +81,9 @@ The server's [Glama listing](https://glama.ai/mcp/servers/KalshiEye/kalshieye-mc
 
 ## Notes
 
-- Kalshi is recorded since October 12, 2026; Polymarket, Limitless and Chainlink prices since October 15, 2026. Each UTC day is published the next morning.
+- Kalshi is recorded since October 12, 2026; Polymarket, Limitless and Chainlink prices since October 15, 2026; Coinbase, Kraken and CF Benchmarks since November 11, 2026. Each UTC day is published the next morning.
 - Prices are dollars between 0 and 1. A Kalshi YES ask is 1 minus the best NO bid. Times are UTC.
 - Free data without any key: a [one-day sample on Hugging Face](https://huggingface.co/datasets/KalshiEye/kalshi-order-book-sample) and [runnable examples](https://github.com/KalshiEye/kalshieye-examples). The Python client for downloading files is [`kalshieye`](https://pypi.org/project/kalshieye/).
 - `KALSHIEYE_BASE_URL` points the server at another deployment (default `https://kalshieye.com`).
 
-Kalshi Eye is independent and is not affiliated with Kalshi, Polymarket or Limitless. MIT licensed.
+Kalshi Eye is independent and is not affiliated with Kalshi, Polymarket, Limitless, Chainlink, Coinbase, Kraken or CF Benchmarks. MIT licensed.

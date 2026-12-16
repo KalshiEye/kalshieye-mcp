@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kalshieye-mcp"
-version = "0.2.3"
-description = "MCP server for Kalshi Eye: search Kalshi, Polymarket and Limitless markets, recorded order book history, coverage and dataset files from AI assistants."
+version = "0.2.4"
+description = "MCP server for Kalshi Eye: 340B+ rows of Kalshi, Polymarket and Limitless order books and trades, plus Coinbase, Kraken, CF Benchmarks and Chainlink."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
-keywords = ["mcp", "model context protocol", "kalshi", "polymarket", "prediction markets", "order book", "market data"]
+keywords = ["mcp", "model context protocol", "kalshi", "polymarket", "limitless", "coinbase", "kraken", "cf benchmarks", "chainlink", "prediction markets", "order book", "market data"]
 classifiers = [
   "Programming Language :: Python :: 3",
   "Intended Audience :: Financial and Insurance Industry",
