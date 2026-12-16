@@ -40,6 +40,8 @@ A YES ask on Kalshi is 1 minus the best NO bid.
 """
 
 READ = ToolAnnotations(readOnlyHint=True, openWorldHint=True)
+# The venues search, list_markets and list_events filter by: the same values the hosted server takes.
+Venue = Literal["kalshi", "polymarket", "limitless", "chainlink", "coinbase", "kraken", "cfbenchmarks"]
 
 # Tests swap in an httpx.MockTransport here.
 TRANSPORT: httpx.AsyncBaseTransport | None = None
@@ -150,7 +152,7 @@ MARKET_KEYS = [
 @server.tool(annotations=READ)
 async def search(
     query: str,
-    venue: Literal["kalshi", "polymarket", "limitless", "chainlink", "coinbase", "kraken", "cfbenchmarks"] | None = None,
+    venue: Venue | None = None,
     category: str | None = None,
     status: Literal["live", "closed"] | None = None,
     limit: int = 10,
@@ -203,7 +205,7 @@ async def search(
 
 @server.tool(annotations=READ)
 async def get_series(series_id: str) -> dict[str, Any]:
-    """One series (for example KXBTC15M, KXFEDDECISION, or a pm:/lm: id from search): what it is, how often it
+    """One series (for example KXBTC15M, KXFEDDECISION, or a pm:, lm:, cb:, kr:, cf: or cl: id from search): what it is, how often it
     runs, how many markets the catalog lists, and how many days of data files the archive has for it."""
     seg = _segment(series_id, "series id")
     d = await _call("GET", f"/series/{seg}", params={"limit": 1})
@@ -233,7 +235,7 @@ async def list_markets(
     status: str | None = None,
     limit: int = 20,
     offset: int = 0,
-    venue: Literal["kalshi", "polymarket", "limitless", "chainlink"] | None = None,
+    venue: Venue | None = None,
     cursor: str | None = None,
 ) -> dict[str, Any]:
     """Markets a page at a time, newest first, with status, result and times.
@@ -267,7 +269,7 @@ async def list_markets(
 @server.tool(annotations=READ)
 async def list_events(
     query: str,
-    venue: Literal["kalshi", "polymarket", "limitless", "chainlink"] | None = None,
+    venue: Venue | None = None,
     category: str | None = None,
     status: str | None = None,
     limit: int = 20,
@@ -297,8 +299,8 @@ async def list_events(
 async def get_market(ticker: str) -> dict[str, Any]:
     """One market: terms, status, result, and how much of it the archive recorded.
 
-    ticker is a Kalshi market ticker (KXBTC15M-26OCT121545-45) or a Polymarket or Limitless market id as
-    search returns it (pm:0x..., lm:...).
+    ticker is a Kalshi market ticker (KXBTC15M-26OCT121545-45) or another venue's market id as
+    search returns it (pm:0x..., lm:..., cb:BTC:2026-12-14, kr:..., cf:..., cl:...).
     """
     seg = _segment(ticker, "market ticker")
     d = await _call("GET", f"/markets/{seg}")
@@ -322,7 +324,7 @@ async def market_price_history(ticker: str) -> dict[str, Any]:
     the preview's window. The window is the span the points cover.
 
     For every order book change, use the daily Parquet files (list_datasets, list_files). Previews are built
-    for Kalshi markets; Polymarket and Limitless markets may return no points.
+    for Kalshi markets; markets on other venues may return no points.
     """
     seg = _segment(ticker, "market ticker")
     await _call("GET", f"/markets/{seg}")  # an unknown ticker is an error here, not an empty preview

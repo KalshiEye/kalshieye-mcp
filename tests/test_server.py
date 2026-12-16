@@ -75,17 +75,27 @@ async def test_search_trims_fields_and_converts_times(api):
 VENUES = {"kalshi", "polymarket", "limitless", "chainlink", "coinbase", "kraken", "cfbenchmarks"}
 
 
-async def test_search_filters_by_every_venue(api):
+async def test_every_venue_filter_takes_every_venue(api):
     routes, seen = api
     routes["/search"] = {"series": [], "events": [], "markets": []}
+    routes["/markets"] = {"markets": []}
+    routes["/events"] = {"events": []}
+    calls = {"search": ("/search", {"query": "BTC"}), "list_markets": ("/markets", {"q": "BTC"}),
+             "list_events": ("/events", {"query": "BTC"})}
     async with Client(server.server) as client:
-        tool = next(t for t in (await client.list_tools()).tools if t.name == "search")
-        offered = {v for s in tool.input_schema["properties"]["venue"]["anyOf"] for v in s.get("enum", [])}
-        for venue in sorted(VENUES):
-            res = await client.call_tool("search", {"query": "BTC", "venue": venue})
-            assert not res.is_error, venue
-    assert offered == VENUES
-    assert [r.url.params["venue"] for r in seen] == sorted(VENUES)
+        tools = (await client.list_tools()).tools
+        with_venue = {t.name for t in tools if "venue" in t.input_schema["properties"]}
+        assert with_venue == set(calls)
+        for tool in tools:
+            if tool.name in with_venue:
+                offered = {v for s in tool.input_schema["properties"]["venue"]["anyOf"] for v in s.get("enum", [])}
+                assert offered == VENUES, tool.name
+        for name, (path, args) in calls.items():
+            seen.clear()
+            for venue in sorted(VENUES):
+                res = await client.call_tool(name, {**args, "venue": venue})
+                assert not res.is_error, (name, venue)
+            assert [(r.url.path, r.url.params["venue"]) for r in seen] == [(f"/api/v1{path}", v) for v in sorted(VENUES)]
 
 
 async def test_search_pages_series_and_says_how_many_events_and_markets_matched(api):

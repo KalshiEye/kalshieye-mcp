@@ -9,7 +9,7 @@ description = "MCP server for Kalshi Eye: 340B+ rows of Kalshi, Polymarket and L
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
-keywords = ["mcp", "model context protocol", "kalshi", "polymarket", "prediction markets", "order book", "market data"]
+keywords = ["mcp", "model context protocol", "kalshi", "polymarket", "limitless", "coinbase", "kraken", "cf benchmarks", "chainlink", "prediction markets", "order book", "market data"]
 classifiers = [
   "Programming Language :: Python :: 3",
   "Intended Audience :: Financial and Insurance Industry",
