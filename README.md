@@ -4,7 +4,7 @@
 
 <!-- mcp-name: io.github.KalshiEye/kalshieye-mcp -->
 
-An [MCP](https://modelcontextprotocol.io) server that lets AI assistants such as Claude and Cursor search the [Kalshi Eye](https://kalshieye.com/?utm_source=github&utm_medium=readme&utm_campaign=kalshieye-mcp) archive of prediction market data. It can find Kalshi, Polymarket and Limitless markets, show how a market's price moved, check what was recorded, and list the order book files you can download.
+[Kalshi Eye](https://kalshieye.com/?utm_source=github&utm_medium=readme&utm_campaign=kalshieye-mcp)'s [MCP](https://modelcontextprotocol.io) server lets Claude, ChatGPT, Codex and Cursor search 340B+ rows of order books and trades from Kalshi, Polymarket and Limitless, plus Coinbase and Kraken books and CF Benchmarks and Chainlink prices. It finds markets, shows how a price moved, checks what was recorded, and lists the files you can download.
 
 ## Hosted server: no install, no key
 
@@ -71,9 +71,9 @@ The server's [Glama listing](https://glama.ai/mcp/servers/KalshiEye/kalshieye-mc
 
 ## Notes
 
-- Kalshi is recorded since October 12, 2026; Polymarket, Limitless and Chainlink prices since October 15, 2026. Each UTC day is published the next morning.
+- Kalshi is recorded since October 12, 2026; Polymarket, Limitless and Chainlink prices since October 15, 2026; Coinbase, Kraken and CF Benchmarks since November 11, 2026. Each UTC day is published the next morning.
 - Prices are dollars between 0 and 1. A Kalshi YES ask is 1 minus the best NO bid. Times are UTC.
 - Free data without any key: a [one-day sample on Hugging Face](https://huggingface.co/datasets/KalshiEye/kalshi-order-book-sample) and [runnable examples](https://github.com/KalshiEye/kalshieye-examples). The Python client for downloading files is [`kalshieye`](https://pypi.org/project/kalshieye/).
 - `KALSHIEYE_BASE_URL` points the server at another deployment (default `https://kalshieye.com`).
 
-Kalshi Eye is independent and is not affiliated with Kalshi, Polymarket or Limitless. MIT licensed.
+Kalshi Eye is independent and is not affiliated with Kalshi, Polymarket, Limitless, Chainlink, Coinbase, Kraken or CF Benchmarks. MIT licensed.
