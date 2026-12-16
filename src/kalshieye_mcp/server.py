@@ -34,7 +34,11 @@ CF Benchmarks and Chainlink price series); get_series and get_market for details
 a market was recorded; market_price_history for its recorded YES bid/ask path; recording_status
 for what is recording now, by venue; list_datasets for file schemas and plans; dataset_series for
 which series a dataset covers (coins, for the Coinbase, Kraken, CF Benchmarks and Chainlink
-datasets); list_files for a dataset's daily files, then download_links for their keys.
+datasets); list_files for a dataset's daily files, then download_links for their keys. estimate
+sizes a selection first and my_plan says what the plan includes and how much of the monthly download
+allowance is left. csv_link gives a CSV copy of one file, event_bundle one zip of a Kalshi event,
+market_replay a Kalshi market-day of the book second by second, coverage_days what was recorded on
+each day by venue, get_event one event's markets and series_results a Kalshi series' settled events.
 Prediction market prices are dollars between 0 and 1 (the market's probability). Times are UTC.
 A YES ask on Kalshi is 1 minus the best NO bid.
 """
@@ -369,7 +373,8 @@ async def list_datasets() -> dict[str, Any]:
                 "last_date": cov.get("last_date"),
                 "days": cov.get("days"),
                 "path_template": x.get("path_template"),
-                "columns": [f"{c.get('name')} ({c.get('type')})" for c in x.get("columns") or []],
+                # a column recorded but not in the files yet ("in_files": false) is left out of this short list
+                "columns": [f"{c.get('name')} ({c.get('type')})" for c in x.get("columns") or [] if c.get("in_files", True)],
                 "sample_parquet": f"{BASE_URL}{(x.get('samples') or {}).get('parquet', '')}" if x.get("samples") else None,
             }
         )
@@ -379,6 +384,9 @@ async def list_datasets() -> dict[str, Any]:
 @server.tool(annotations=READ)
 async def dataset_series(dataset_id: str, query: str | None = None, limit: int = 20, offset: int = 0) -> dict[str, Any]:
     """Which series have files in one dataset (for example book_l2 or trades), with days, rows and size.
+    For spot, chainlink, cf_index and the Coinbase and Kraken datasets the series are coins (BTC, ETH...).
+    Polymarket and Limitless files are one per market, so for those use get_series with a pm: or lm: id
+    for its days and datasets, or list_files with that id; this list may refuse them as too broad.
 
     limit is 1 to 500 series a page and total counts them all. When next_offset is set, call again with
     it as offset for the next page.
@@ -425,14 +433,23 @@ async def list_files(
     series: str | None = None,
     cursor: str | None = None,
     limit: int = 100,
+    tickers: list[str] | None = None,
+    category: str | None = None,
 ) -> dict[str, Any]:
-    """Daily Parquet files for a dataset and date range (YYYY-MM-DD, UTC), optionally one series.
-    When next_cursor is set, call again with it for the next page."""
+    """Daily Parquet files for a dataset and date range (YYYY-MM-DD, UTC), with each file's key, size and
+    rows. series narrows it: a Kalshi series (KXBTC15M, wildcards like KXBTC* allowed), a Polymarket or
+    Limitless series id from search (pm:..., lm:..., whose files are one per market), or a coin (BTC) for
+    spot, chainlink, cf_index and the Coinbase and Kraken datasets. tickers picks the files holding those
+    markets, and category the Kalshi series in an archive category. Daily tables (markets, settlements,
+    series, incidents, polymarket_markets, polymarket_resolved, limitless_markets) have one file a day and
+    take none of these. When next_cursor is set, call again with it for the next page."""
     params = {
         "dataset": dataset,
         "start_date": start_date,
         "end_date": end_date,
         "series": series,
+        "ticker": tickers or None,
+        "category": category,
         "cursor": cursor,
         "limit": _clamp(limit, 1, 500),
     }
@@ -450,6 +467,94 @@ async def download_links(keys: list[str]) -> dict[str, Any]:
     if len(keys) > 100:
         raise KalshiEyeError(f"At most 100 keys per call ({len(keys)} given); call again for the rest.")
     return await _call("POST", "/files/links", body={"keys": keys})
+
+
+@server.tool(annotations=READ)
+async def estimate(
+    datasets: list[str],
+    start_date: str,
+    end_date: str,
+    series: list[str] | None = None,
+    tickers: list[str] | None = None,
+    categories: list[str] | None = None,
+) -> dict[str, Any]:
+    """Size a selection before downloading it: its files, rows and bytes for the datasets and UTC days
+    (YYYY-MM-DD), and what the plan covers of it. series, tickers and categories narrow it as in
+    list_files. It counts nothing toward the download allowance."""
+    if not datasets:
+        raise KalshiEyeError("Pass at least one dataset id from list_datasets.")
+    body = {"datasets": datasets, "start_date": start_date, "end_date": end_date, "series": series or [],
+            "tickers": tickers or [], "categories": categories or []}
+    return await _call("POST", "/requests/estimate", body=body)
+
+
+@server.tool(annotations=READ)
+async def my_plan() -> dict[str, Any]:
+    """The plan of the account behind the key: its name and API limits, the datasets and days of history it
+    includes, its monthly download allowance and how much of it this month has used."""
+    d = await _call("GET", "/plan")
+    return {k: d.get(k) for k in ("tier", "entitlements", "downloads")}
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True))
+async def csv_link(key: str, tickers: list[str] | None = None) -> dict[str, Any]:
+    """A gzipped CSV copy of one data file (a key from list_files), optionally cut to some market tickers.
+    The first call starts the conversion and answers status "building": call again until status is
+    "ready", which carries a signed link valid for an hour. A CSV counts toward the monthly download
+    allowance as its Parquet file does. Files over 2 GB are refused: use download_links for those."""
+    return await _call("POST", "/files/csv", body={"key": key, "tickers": tickers or []})
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True))
+async def event_bundle(event_id: str, start_date: str | None = None) -> dict[str, Any]:
+    """One zip with every market of a Kalshi event (for example KXBTC15M-26OCT251200): order book,
+    snapshots, top of book, trades and crypto spot as the plan allows, the markets table, the settlement
+    and a metadata.json. A zip holds up to 31 of the event's published days from start_date (its first
+    day by default); days_total counts them all and next_start_date starts the next zip, null on the last.
+    The first call starts the build and answers status "building": call again until status is "ready",
+    which carries a signed link. A ready zip counts toward the monthly download allowance once."""
+    seg = _segment(event_id, "event id")
+    return await _call("POST", f"/events/{seg}/bundle", params={"start_date": start_date})
+
+
+@server.tool(annotations=READ)
+async def market_replay(ticker: str, date: str | None = None, offset: int = 0, limit: int = 300) -> dict[str, Any]:
+    """One Kalshi market-day of the order book, a page at a time: every second the book changed (top 10
+    levels a side, from book_snap_1s) and every trade in those seconds. date is the UTC day (YYYY-MM-DD),
+    the market's last published day by default. limit is 1 to 3,600 frames a page; frames_total and
+    trades_total count the day, and next_offset is the next page, null on the last. While the market's
+    rows are cut from the day files it answers status "building": call again. Needs the Research plan."""
+    seg = _segment(ticker, "market ticker")
+    params = {"date": date, "offset": _clamp(offset, 0, 10_000_000), "limit": _clamp(limit, 1, 3600)}
+    return await _call("GET", f"/markets/{seg}/replay", params=params)
+
+
+@server.tool(annotations=READ)
+async def coverage_days(start_date: str | None = None, end_date: str | None = None, days: int = 7) -> dict[str, Any]:
+    """For each published UTC day and venue (Kalshi, Polymarket, Limitless, Chainlink, Coinbase, Kraken,
+    CF Benchmarks): complete, partial, not measured or not recorded, the share recorded in each hour, and
+    the windows that lost time. Newest day first: the days before end_date (default today), or
+    start_date to end_date (YYYY-MM-DD, at most 400 days)."""
+    params = {"start_date": start_date, "end_date": end_date, "days": _clamp(days, 1, 400)}
+    return await _call("GET", "/coverage/days", params=params)
+
+
+@server.tool(annotations=READ)
+async def get_event(event_id: str, limit: int = 50, offset: int = 0) -> dict[str, Any]:
+    """One event on any venue (an id from search or list_events): its terms and a page of its markets in
+    strike order. limit is 1 to 400 markets a page; markets_n counts them all and next_offset is the next
+    page, null on the last."""
+    seg = _segment(event_id, "event id")
+    return await _call("GET", f"/events/{seg}", params={"limit": _clamp(limit, 1, 400), "offset": _clamp(offset, 0, 100_000)})
+
+
+@server.tool(annotations=READ)
+async def series_results(series_id: str, limit: int = 10, cursor: str | None = None) -> dict[str, Any]:
+    """A Kalshi series' settled events, newest first: how many markets each had, how many settled YES, and
+    the market that shows the event's final value. limit is 1 to 50 events a page; pass next_cursor back
+    as cursor until it is null. total is exact up to 10,000, then total_exact is false (say "10,000+")."""
+    seg = _segment(series_id, "series id")
+    return await _call("GET", f"/series/{seg}/results", params={"limit": _clamp(limit, 1, 50), "cursor": cursor})
 
 
 def main() -> None:

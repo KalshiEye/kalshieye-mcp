@@ -8,7 +8,7 @@
 
 ## Hosted server: no install, no key
 
-Kalshi Eye also runs this server at `https://kalshieye.com/mcp`. Add that URL as a custom connector in Claude or ChatGPT, or as a Streamable HTTP server in Claude Code, Codex, Cursor or VS Code, then log in to Kalshi Eye and press Allow. It has the same tools. Steps for each app are in the [MCP server docs](https://kalshieye.com/docs/mcp/?utm_source=github&utm_medium=readme&utm_campaign=kalshieye-mcp).
+Kalshi Eye also runs this server at `https://kalshieye.com/mcp`. Add that URL as a custom connector in Claude or ChatGPT, or as a Streamable HTTP server in Claude Code, Codex, Cursor or VS Code, then log in to Kalshi Eye and press Allow. It has the tools from `search` to `download_links` below; the ones after them are in this package only for now. Steps for each app are in the [MCP server docs](https://kalshieye.com/docs/mcp/?utm_source=github&utm_medium=readme&utm_campaign=kalshieye-mcp).
 
 ```bash
 claude mcp add --transport http -s user kalshieye https://kalshieye.com/mcp
@@ -53,10 +53,18 @@ Without a key, or with a placeholder, every tool answers with how to get one. Li
 | `get_market` | One market's terms, status, result, and how much of it was recorded |
 | `market_price_history` | The recorded YES bid/ask path, up to about 240 points over the market's busiest stretch; `path_source` is `life`, `busiest` or `window` |
 | `list_datasets` | Every dataset: what it holds, columns, plan, days available |
-| `dataset_series` | Which series have files in a dataset, with days, rows and size, up to 500 a page with `total` and `next_offset` |
+| `dataset_series` | Which series (or coins, for the crypto datasets) have files in a dataset, with days, rows and size, up to 500 a page with `total` and `next_offset` |
 | `recording_status` | Whether recording is running, and the recorded share of recent days by venue |
-| `list_files` | Daily Parquet files for a dataset, date range and series, page by page |
+| `list_files` | Daily Parquet files for a dataset and date range, narrowed by series, coin, market tickers or category, page by page |
 | `download_links` | Signed download URLs for up to 100 of those files (counts toward the monthly allowance) |
+| `estimate` | Files, rows and size of a selection, and what your plan covers of it |
+| `my_plan` | Your plan: datasets, days of history, API limits, and the download allowance used this month |
+| `csv_link` | A gzipped CSV copy of one file, optionally cut to some markets (counts toward the allowance) |
+| `event_bundle` | One zip of a Kalshi event: every market's files on your plan, the settlement and metadata (counts toward the allowance) |
+| `market_replay` | One Kalshi market-day of the book, every second it changed (top 10 a side) and every trade, a page at a time |
+| `coverage_days` | What was recorded on each day, by venue and hour |
+| `get_event` | One event and its markets |
+| `series_results` | A Kalshi series' settled events, newest first |
 
 Things to ask:
 
@@ -64,6 +72,8 @@ Things to ask:
 - "What were the last few hours of the Bills vs Rams market on October 12 like?"
 - "How much of the Fed decision series is in the order book files?"
 - "Is the recorder running, and how complete was last week?"
+- "Which coins have Kraken order book files, and how big is a BTC day?"
+- "How big is a month of BTC 15 min trades, and does my plan cover it?"
 
 ## Try it on Glama
 

@@ -47,6 +47,8 @@ async def test_lists_every_tool():
     assert names == {
         "search", "get_series", "list_markets", "list_events", "get_market", "market_price_history",
         "list_datasets", "dataset_series", "recording_status", "list_files", "download_links",
+        "estimate", "my_plan", "csv_link", "event_bundle", "market_replay", "coverage_days", "get_event",
+        "series_results",
     }
 
 
@@ -269,3 +271,96 @@ async def test_download_links_limits(api):
     async with Client(server.server) as client:
         res = await client.call_tool("download_links", {"keys": [f"k{i}" for i in range(101)]})
     assert res.is_error and "At most 100 keys" in res.content[0].text
+
+
+async def test_list_datasets_leaves_out_columns_not_in_the_files_yet(api):
+    routes, _ = api
+    routes["/datasets"] = {"datasets": [{"id": "polymarket_l2", "columns": [
+        {"name": "price", "type": "float64"}, {"name": "new_col", "type": "string", "in_files": False}]}]}
+    async with Client(server.server) as client:
+        out = _result(await client.call_tool("list_datasets", {}))
+    assert out["datasets"][0]["columns"] == ["price (float64)"]
+
+
+async def test_list_files_takes_tickers_category_and_a_coin_or_venue_series(api):
+    routes, seen = api
+    routes["/files"] = {"files": [], "next_cursor": None}
+    async with Client(server.server) as client:
+        await client.call_tool("list_files", {"dataset": "trades", "start_date": "2026-10-25", "end_date": "2026-10-25",
+                                              "tickers": ["KXBTC15M-26OCT251200-00", "KXBTC15M-26OCT251215-15"],
+                                              "category": "Crypto"})
+        await client.call_tool("list_files", {"dataset": "coinbase_book", "start_date": "2026-12-14",
+                                              "end_date": "2026-12-14", "series": "BTC"})
+        await client.call_tool("list_files", {"dataset": "polymarket_trades", "start_date": "2026-12-14",
+                                              "end_date": "2026-12-14", "series": "pm:btc-up-or-down-daily"})
+    assert seen[0].url.params.get_list("ticker") == ["KXBTC15M-26OCT251200-00", "KXBTC15M-26OCT251215-15"]
+    assert seen[0].url.params["category"] == "Crypto" and "series" not in seen[0].url.params
+    assert seen[1].url.params["series"] == "BTC" and "ticker" not in seen[1].url.params
+    assert seen[2].url.params["series"] == "pm:btc-up-or-down-daily"
+
+
+async def test_estimate_posts_the_selection(api):
+    routes, seen = api
+    routes["/requests/estimate"] = {"files": 3, "rows": 10, "bytes": 2048}
+    async with Client(server.server) as client:
+        out = _result(await client.call_tool("estimate", {"datasets": ["bbo_1m", "trades"], "start_date": "2026-10-25",
+                                                          "end_date": "2026-10-25", "series": ["KXBTC15M"]}))
+        empty = await client.call_tool("estimate", {"datasets": [], "start_date": "2026-10-25", "end_date": "2026-10-25"})
+    assert out == {"files": 3, "rows": 10, "bytes": 2048}
+    assert seen[0].method == "POST" and json.loads(seen[0].content) == {
+        "datasets": ["bbo_1m", "trades"], "start_date": "2026-10-25", "end_date": "2026-10-25",
+        "series": ["KXBTC15M"], "tickers": [], "categories": []}
+    assert empty.is_error and len(seen) == 1
+
+
+async def test_my_plan_keeps_the_plan_and_leaves_out_the_cart(api):
+    routes, _ = api
+    routes["/plan"] = {"tier": {"id": "pro", "name": "Research"}, "entitlements": {"datasets": ["trades"]},
+                       "downloads": {"month": "2026-12", "bytes": 5}, "cart": {"items": []}, "alacarte": {}}
+    async with Client(server.server) as client:
+        out = _result(await client.call_tool("my_plan", {}))
+    assert out == {"tier": {"id": "pro", "name": "Research"}, "entitlements": {"datasets": ["trades"]},
+                   "downloads": {"month": "2026-12", "bytes": 5}}
+
+
+async def test_csv_link_and_event_bundle_say_when_they_are_still_building(api):
+    routes, seen = api
+    key = "flat/v1/trades/date=2026-10-25/series=KXBTC15M/trades-KXBTC15M-2026-10-25.parquet"
+    routes["/files/csv"] = {"status": "building", "key": key}
+    routes["/events/KXBTC15M-26OCT251200/bundle"] = {"status": "ready", "days": ["2026-10-25"], "next_start_date": None,
+                                                     "file": {"url": "https://example.test/z"}}
+    async with Client(server.server) as client:
+        csv = _result(await client.call_tool("csv_link", {"key": key, "tickers": ["KXBTC15M-26OCT251200-00"]}))
+        zip_ = _result(await client.call_tool("event_bundle", {"event_id": "KXBTC15M-26OCT251200",
+                                                               "start_date": "2026-10-25"}))
+        bad = await client.call_tool("event_bundle", {"event_id": "../keys"})
+    assert csv["status"] == "building"
+    assert seen[0].method == "POST" and json.loads(seen[0].content) == {"key": key, "tickers": ["KXBTC15M-26OCT251200-00"]}
+    assert zip_["status"] == "ready" and zip_["file"]["url"] == "https://example.test/z"
+    assert seen[1].method == "POST" and seen[1].url.params["start_date"] == "2026-10-25"
+    assert bad.is_error and len(seen) == 2
+
+
+async def test_market_replay_pages(api):
+    routes, seen = api
+    routes["/markets/KXBTC15M-26OCT251200-00/replay"] = {"status": "ready", "frames": [], "next_offset": 300}
+    async with Client(server.server) as client:
+        out = _result(await client.call_tool("market_replay", {"ticker": "KXBTC15M-26OCT251200-00",
+                                                               "date": "2026-10-25", "limit": 99999}))
+    assert out["next_offset"] == 300
+    assert seen[0].url.params["date"] == "2026-10-25" and seen[0].url.params["limit"] == "3600"
+    assert seen[0].url.params["offset"] == "0"
+
+
+async def test_coverage_days_event_and_series_results(api):
+    routes, seen = api
+    routes["/coverage/days"] = {"days": []}
+    routes["/events/pm:btc-updown-1d-1797354000"] = {"event": {"id": "pm:btc-updown-1d-1797354000"}, "markets": []}
+    routes["/series/KXBTC15M/results"] = {"events": [], "next_cursor": None}
+    async with Client(server.server) as client:
+        await client.call_tool("coverage_days", {"days": 0})
+        await client.call_tool("get_event", {"event_id": "pm:btc-updown-1d-1797354000", "limit": 1000})
+        await client.call_tool("series_results", {"series_id": "KXBTC15M", "limit": 99, "cursor": "abc"})
+    assert seen[0].url.params["days"] == "1" and "start_date" not in seen[0].url.params
+    assert seen[1].url.path == "/api/v1/events/pm:btc-updown-1d-1797354000" and seen[1].url.params["limit"] == "400"
+    assert seen[2].url.params["limit"] == "50" and seen[2].url.params["cursor"] == "abc"
